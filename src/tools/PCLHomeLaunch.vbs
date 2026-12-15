@@ -51,9 +51,9 @@ Sub EnsureTools
     If Not need Then Exit Sub
 
     ' CustomTools.bat is the bootstrap that can rebuild every other helper
-    ' from the backup embedded in Custom.xaml.  Recreate it first if needed.
+    ' from CustomBackup.dat (or Custom.xaml in old installs).  Recreate it first.
     If Not fso.FileExists(base & "\CustomTools.bat") Then
-        extractCmd = "$c=[IO.File]::ReadAllText('Custom.xaml');$m=[regex]::Match($c,'(?sm)^@@YSM-TOOLS-BAT@@\r?\n(.*?)\r?\n^@@YSM-TOOLS-PS1@@');if($m.Success){[IO.File]::WriteAllText('CustomTools.bat',$m.Groups[1].Value)}"
+        extractCmd = "$bp='CustomBackup.dat';if(-not [IO.File]::Exists($bp)){$bp='Custom.xaml'};$c=[IO.File]::ReadAllText($bp);$m=[regex]::Match($c,'(?sm)^@@YSM-TOOLS-BAT@@\r?\n(.*?)\r?\n^@@YSM-TOOLS-PS1@@');if($m.Success){[IO.File]::WriteAllText('CustomTools.bat',$m.Groups[1].Value)}"
         RunHiddenWait "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command " & Q(extractCmd)
     End If
     If fso.FileExists(base & "\CustomTools.bat") Then

@@ -18,6 +18,11 @@ PCL 自定义主页安装包 · 源码
 - PCL主页安装[支持CE]-使用说明.txt
 - PCL主页安装[支持CE].zip
 
+二次分发
+- 本项目同时提供基于 PCL CE 2.15.1 源码修改的二次分发包
+  redist\PCL2_CE_2.15.1_Modified_x64.zip，详见 README.md。
+- 该分发包作为 GitHub Release 资产上传，不包含在源码快照中。
+
 结构
 - build.ps1：生成 BAT、把 BAT 嵌入 EXE，并打包一键安装 ZIP。
 - src/installer.ps1：安装/卸载逻辑、15 种界面语言和主页语言。
@@ -44,5 +49,5 @@ PCL 自定义主页安装包 · 源码
   powershell.exe 或 cmd.exe 的开机启动项。
 
 GitHub 仓库
-- https://github.com/XC-Xin-Cheng/PCL-Homepage
-- 许可证：GPL-3.0，详见 LICENSE。
+- https://github.com/XC-Xin-Cheng/Better-PCL-CE
+- 安装器源码许可证：GPL-3.0，详见 LICENSE（修改版二次分发包遵循包内附带的原许可）。

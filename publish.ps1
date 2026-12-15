@@ -15,7 +15,7 @@ if (-not $root) { $root = Split-Path -Parent $MyInvocation.MyCommand.Path }
 Set-Location -LiteralPath $root
 
 $owner = 'XC-Xin-Cheng'
-$repo = 'PCL-Homepage'
+$repo = 'Better-PCL-CE'
 $branch = 'main'
 $apiBase = "repos/$owner/$repo"
 $env:GH_NO_UPDATE_NOTIFIER = '1'

@@ -53,6 +53,7 @@ param(
     [switch]$OpenGameLogDir,
     [switch]$PageProbe,
     [switch]$Paths,
+    [switch]$Maintain,
     [string]$OpenFolder = '',
     [int]$OpenLauncherLog = 0
 )
@@ -71,6 +72,16 @@ $script:mcCache = @{}
 $script:prevCache = @{ Key = ''; Text = ''; Label = '' }
 $script:liveError = ''
 $script:watchMutexName = 'PCLCustomHomeLogWatcher'
+
+# The snapshot is parsed by PCL together with the homepage, so every paragraph
+# costs startup time and memory even while the live view hides it.  Keep only
+# the newest lines of each log; the full files stay reachable from the buttons.
+$script:gameLogLines = 200
+$script:prevLogLines = 150
+$script:launcherLogLines = 150
+$script:logTailBytes = 131072
+$script:maintainMinutes = 10
+$script:lastMaintain = [DateTime]::MinValue
 
 function WLog([string]$s) {
     $line = '[' + (Get-Date).ToString('yy/MM/dd HH:mm:ss') + '] log: ' + $s + "`r`n"
@@ -510,13 +521,17 @@ function Esc([string]$s) {
     return $t
 }
 
-function New-LogDocument([string]$key, [string]$text, [string]$indent, [string]$fontSize) {
+function New-LogDocument([string]$key, [string]$text, [string]$indent, [string]$fontSize, [int]$maxLines = 0) {
     # One paragraph per line gives WPF a hanging indent for wrapped lines:
     # the first line starts at the left edge, continuation lines start indented.
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.Append('<FlowDocument x:Key="' + $key + '" PagePadding="0" ColumnWidth="999999" FontFamily="Consolas, Microsoft YaHei UI" FontSize="' + $fontSize + '" Foreground="#FFE8E8E8" xml:space="preserve">')
     if ($text) {
         $lines = [string[]]($text -split "\r\n|\n|\r")
+        # The text arrives newest first, so the head is the part worth keeping.
+        if ($maxLines -gt 0 -and $lines.Length -gt $maxLines) {
+            $lines = $lines[0..($maxLines - 1)]
+        }
         foreach ($line in $lines) {
             $esc = Esc $line
             if (-not $esc) { $esc = '&#160;' }
@@ -540,10 +555,10 @@ function New-Snapshot([string]$game, [string]$prev, [string]$prevLabel, [string]
     $n = 'xm' + 'lns'
     $d = '<ResourceDictionary ' + $n + '="http://schemas.microsoft.com/winfx/2006/xaml/presentation" ' + $n + ':x="http://schemas.microsoft.com/winfx/2006/xaml" ' + $n + ':sys="clr-namespace:System;assembly=mscorlib">'
     $d = $d + '<sys:String x:Key="LogGen">YSMLOGG8</sys:String>'
-    $d = $d + (New-LogDocument 'LogViewDoc' $game '14' '12')
-    $d = $d + (New-LogDocument 'PreviousGameLogDoc' $prev '14' '12')
+    $d = $d + (New-LogDocument 'LogViewDoc' $game '14' '12' $script:gameLogLines)
+    $d = $d + (New-LogDocument 'PreviousGameLogDoc' $prev '14' '12' $script:prevLogLines)
     $d = $d + '<sys:String x:Key="PreviousGameLogLabel" xml:space="preserve">' + (Esc $prevLabel) + '</sys:String>'
-    $d = $d + (New-LogDocument 'LauncherLogDoc' $launcher '13' '11.5')
+    $d = $d + (New-LogDocument 'LauncherLogDoc' $launcher '13' '11.5' $script:launcherLogLines)
     $d = $d + '<sys:String x:Key="LogHist1" xml:space="preserve">' + (Esc $h1) + '</sys:String>'
     $d = $d + '<sys:String x:Key="LogHist2" xml:space="preserve">' + (Esc $h2) + '</sys:String>'
     $d = $d + '<sys:String x:Key="LogHist3" xml:space="preserve">' + (Esc $h3) + '</sys:String>'
@@ -555,7 +570,7 @@ function Compose-Snapshot {
     $game = ''
     $mc = Get-McInfo
     if ($mc -and $mc.Dir) {
-        $game = Reverse-Lines (Read-TailText (Join-Path (Join-Path $mc.Dir 'logs') 'latest.log') 200000)
+        $game = Reverse-Lines (Read-TailText (Join-Path (Join-Path $mc.Dir 'logs') 'latest.log') $script:logTailBytes)
     }
     # The previous game log only changes when a new launch rotates the files,
     # so its unpacked text is cached on path, size and write time.  Without
@@ -572,8 +587,8 @@ function Compose-Snapshot {
         } catch { }
         if ($script:prevCache.Key -ne $prevKey) {
             $text = ''
-            if ($prevPath -match '(?i)\.gz$') { $text = Read-GzipTailText $prevPath 200000 }
-            if (-not $text) { $text = Read-TailText $prevPath 200000 }
+            if ($prevPath -match '(?i)\.gz$') { $text = Read-GzipTailText $prevPath $script:logTailBytes }
+            if (-not $text) { $text = Read-TailText $prevPath $script:logTailBytes }
             $script:prevCache = @{ Key = $prevKey; Text = $text; Label = [string]$prevLog.Label }
         }
         $prev = Reverse-Lines $script:prevCache.Text
@@ -581,7 +596,7 @@ function Compose-Snapshot {
     }
     $launcherPath = Get-LauncherLogPath
     $launcher = ''
-    if ($launcherPath) { $launcher = Reverse-Lines (Read-TailText $launcherPath 200000) }
+    if ($launcherPath) { $launcher = Reverse-Lines (Read-TailText $launcherPath $script:logTailBytes) }
     return New-Snapshot $game $prev $prevLabel $launcher (Get-HistLabel (Get-LauncherLogPathN 2)) (Get-HistLabel (Get-LauncherLogPathN 3)) (Get-HistLabel (Get-LauncherLogPathN 4))
 }
 
@@ -761,18 +776,92 @@ function Write-LivePatch([string[]]$lines, [bool]$showLive) {
     }
 }
 
+# ==== cache maintenance ====
+# Long running installs should not grow without bound.  The watcher rotates
+# its own log, drops the WebView2 profile of the multiplayer window when that
+# window is not in use, and trims PCL's image cache to its newest entries.
+function Get-PathBytes([string]$path) {
+    $sum = [int64]0
+    foreach ($f in @(Get-ChildItem -LiteralPath $path -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+        $sum = $sum + [int64]$f.Length
+    }
+    return $sum
+}
+
+function Remove-OldestFiles([string]$path, [int64]$keepBytes) {
+    $files = @(Get-ChildItem -LiteralPath $path -Recurse -File -Force -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
+    $total = [int64]0
+    foreach ($f in $files) { $total = $total + [int64]$f.Length }
+    $removed = 0
+    foreach ($f in $files) {
+        if ($total -le $keepBytes) { break }
+        try {
+            $len = [int64]$f.Length
+            Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
+            $total = $total - $len
+            $removed = $removed + 1
+        } catch { }
+    }
+    return $removed
+}
+
+function Invoke-CacheMaintenance {
+    if ($env:PCLTOOLS_NO_MAINTENANCE) { return }
+    # 1. Own log: keep one rotated copy, 1 MB each.
+    try {
+        $fi = Get-Item -LiteralPath $script:logPath -ErrorAction SilentlyContinue
+        if ($fi -and $fi.Length -gt 1048576) {
+            $old = $script:logPath + '.1'
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+            Move-Item -LiteralPath $script:logPath -Destination $old -Force -ErrorAction Stop
+            WLog 'log rotated'
+        }
+    } catch { }
+    # 2. Multiplayer WebView2 profile: only clear it while unused.
+    try {
+        $wv = Join-Path $Base 'Online\WebView2Data'
+        if (Test-Path -LiteralPath $wv) {
+            $size = Get-PathBytes $wv
+            if ($size -gt 209715200) {
+                $busy = @(Get-Process -Name 'terracotta' -ErrorAction SilentlyContinue).Count -gt 0
+                if (-not $busy) {
+                    foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue)) {
+                        if ([string]$p.CommandLine -like ('*' + $wv + '*')) { $busy = $true; break }
+                    }
+                }
+                if (-not $busy) {
+                    Remove-Item -LiteralPath $wv -Recurse -Force -ErrorAction Stop
+                    WLog ('webview2 cache cleared, ' + [string]([math]::Round($size / 1MB)) + ' MB')
+                }
+            }
+        }
+    } catch { }
+    # 3. PCL image cache: trim to 400 MB once it passes 500 MB.
+    try {
+        $imgs = Join-Path $env:TEMP 'PCLCE\Cache\Images'
+        if (Test-Path -LiteralPath $imgs) {
+            $size = Get-PathBytes $imgs
+            if ($size -gt 524288000) {
+                $n = Remove-OldestFiles $imgs 419430400
+                WLog ('PCL image cache trimmed, ' + [string]$n + ' files')
+            }
+        }
+    } catch { }
+}
+
 # ==== watch mode ====
 # The launcher is a tiny VBS started by wscript.exe (a GUI-subsystem program).
 # It starts PowerShell with window style 0, so the logon entry and every
 # homepage button stay invisible.  If the VBS was deleted, rebuild it from
-# the backup embedded in Custom.xaml first.
+# the backup (CustomBackup.dat, or Custom.xaml in old installs) first.
 function Ensure-LauncherFile {
     $vbs = Join-Path $Base 'PCLHomeLaunch.vbs'
     if (Test-Path -LiteralPath $vbs) { return $vbs }
-    $cx = Join-Path $Base 'Custom.xaml'
-    if (-not (Test-Path -LiteralPath $cx)) { return '' }
+    $src = Join-Path $Base 'CustomBackup.dat'
+    if (-not (Test-Path -LiteralPath $src)) { $src = Join-Path $Base 'Custom.xaml' }
+    if (-not (Test-Path -LiteralPath $src)) { return '' }
     try {
-        $c = [IO.File]::ReadAllText($cx, [Text.Encoding]::UTF8)
+        $c = [IO.File]::ReadAllText($src, [Text.Encoding]::UTF8)
         $m = [regex]::Match($c, '(?sm)^@@YSM-TOOLS-VBS@@\r?\n(.*?)\r?\n^@@YSM-TOOLS-IMG@@')
         if ($m.Success) {
             [IO.File]::WriteAllText($vbs, $m.Groups[1].Value, [Text.UTF8Encoding]::new($false))
@@ -898,6 +987,8 @@ function Start-Watch {
     if (-not $got) { exit 0 }
     WLog ('watcher started, pid ' + [string]$PID + ', base ' + $Base)
     Ensure-Autostart
+    Invoke-CacheMaintenance
+    $script:lastMaintain = [DateTime]::Now
     $lastMc = '<init>'
     $lastGameLog = '<init>'
     $pclWas = $null
@@ -1023,6 +1114,10 @@ function Start-Watch {
                 }
             }
         }
+        if (([DateTime]::Now - $script:lastMaintain).TotalMinutes -ge $script:maintainMinutes) {
+            Invoke-CacheMaintenance
+            $script:lastMaintain = [DateTime]::Now
+        }
     }
 }
 
@@ -1047,6 +1142,11 @@ if ($OpenLauncherLog -gt 0) {
 
 if ($PageProbe) {
     Write-Output (Get-PclPage)
+    exit 0
+}
+
+if ($Maintain) {
+    Invoke-CacheMaintenance
     exit 0
 }
 

@@ -1,8 +1,10 @@
 ﻿# Build PCL主页安装[支持CE].bat from src\.
 # The .bat keeps the original one-file layout:
-#   header + ::SCRIPT-BEGIN installer + base64 Custom.xaml + optional lock image.
-# Custom.xaml itself embeds the helper scripts and the background image inside
-# a trailing XML comment, which CustomTools.bat can self-heal from.
+#   header + ::SCRIPT-BEGIN installer + base64 page + optional lock image.
+# The payload embeds the helper scripts and the background image inside a
+# trailing XML comment.  The installer writes that full payload to
+# CustomBackup.dat and only the page part to Custom.xaml, so PCL does not
+# parse the backup on every homepage load.
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
@@ -110,6 +112,22 @@ Assert-True (-not $commentBody.Contains('xmlns')) 'tool backup comment contains 
 $payloadBytes = [Text.UTF8Encoding]::new($false).GetBytes($payloadText)
 $payloadPath = Join-Path $buildDir 'Custom.xaml'
 [IO.File]::WriteAllBytes($payloadPath, $payloadBytes)
+
+# ==== slim page that the installer writes as Custom.xaml ====
+$slimMark = $payloadText.IndexOf('==== 工具文件内嵌备份 ====')
+Assert-True ($slimMark -gt 0) 'tool backup marker is missing'
+$slimStart = $payloadText.LastIndexOf('<!--', $slimMark)
+Assert-True ($slimStart -gt 0) 'tool backup comment start is missing'
+$slimText = $payloadText.Substring(0, $slimStart).TrimEnd("`n") + "`n"
+Assert-True (-not $slimText.Contains('@@YSM-TOOLS-')) 'slim page still contains tool markers'
+$slimBytes = [Text.UTF8Encoding]::new($false).GetBytes($slimText)
+Assert-True ($slimBytes.Length -lt 65536) ('slim page is larger than expected: ' + $slimBytes.Length)
+Assert-True ($slimBytes.Length -lt ($payloadBytes.Length / 4)) 'slim page is not much smaller than the backup'
+try {
+    [xml]$slimProbe = '<PCLHomeProbe xmlns:local="clr-namespace:PCL" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">' + $slimText + '</PCLHomeProbe>'
+} catch {
+    throw ('slim page is not valid XML: ' + $_.Exception.Message)
+}
 
 # ==== batch file ====
 $headerCut = $headerText.IndexOf("`n::SCRIPT-BEGIN")
@@ -244,6 +262,7 @@ try {
 
 Write-Output ('built: ' + $exePath)
 Write-Output ('payload: ' + $payloadBytes.Length + ' bytes, data lines: ' + (Get-B64Lines $payloadBytes 100).Count)
+Write-Output ('slim page: ' + $slimBytes.Length + ' bytes')
 Write-Output ('batch: ' + (Get-Item -LiteralPath $batPath).Length + ' bytes, max line: ' + $maxLen)
 Write-Output ('exe: ' + (Get-Item -LiteralPath $exePath).Length + ' bytes')
 Write-Output ('zip: ' + $zipPath)

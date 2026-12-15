@@ -676,6 +676,17 @@ function Get-SegBytes([string]$c, [string]$a, [string]$b) {
     return [Convert]::FromBase64String($s)
 }
 
+# The packaged page carries the helper backup in a trailing XML comment.  PCL
+# parses the whole file at startup, so only the page part is installed as
+# Custom.xaml; the complete text goes to CustomBackup.dat for self-heal.
+function Get-SlimPage([string]$text) {
+    $mark = $text.IndexOf('==== 工具文件内嵌备份 ====')
+    if ($mark -lt 0) { return $text }
+    $start = $text.LastIndexOf('<!--', $mark)
+    if ($start -lt 0) { return $text }
+    return $text.Substring(0, $start).TrimEnd("`r", "`n") + "`n"
+}
+
 function Invoke-Install([string]$dir, [string]$flavor, [string]$lang = '') {
     $script:incompatiblePcl = $false
     $script:incompatiblePclVersion = ''
@@ -704,7 +715,9 @@ function Invoke-Install([string]$dir, [string]$flavor, [string]$lang = '') {
     $cx = Join-Path $dir 'Custom.xaml'
     $c = [Text.Encoding]::UTF8.GetString($data)
     $c = Localize-CustomPage $c $lang
-    [IO.File]::WriteAllText($cx, $c, [Text.UTF8Encoding]::new($false))
+    $slim = Get-SlimPage $c
+    [IO.File]::WriteAllText((Join-Path $dir 'CustomBackup.dat'), $c, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($cx, $slim, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $dir 'CustomTools.bat'), (Get-Seg $c 'BAT' 'PS1'), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $dir 'RefreshLog.ps1'), (Get-Seg $c 'PS1' 'PS2'), [Text.UTF8Encoding]::new($true))
     [IO.File]::WriteAllText((Join-Path $dir 'BgRefresh.ps1'), (Get-Seg $c 'PS2' 'PS3'), [Text.UTF8Encoding]::new($true))
@@ -782,7 +795,7 @@ function Invoke-Uninstall([string]$dir, [string]$flavor) {
             }
         }
     }
-    foreach ($f in @('Custom.xaml', 'LogView.xaml', 'CustomTools.bat', 'PCLHomeLaunch.vbs', 'RefreshLog.ps1', 'BgRefresh.ps1', 'Egg.ps1', 'VideoWall.ps1', 'CommandManager.ps1', 'Online.ps1', 'CommandManager.lang', 'CustomCommandTarget.json', 'CustomTools.log', 'VideoWall.ready', 'Pictures\CustomHomeBG.jpg', 'Pictures\videoframe_2546.png', 'Pictures\CustomHomeLock.png')) {
+    foreach ($f in @('Custom.xaml', 'CustomBackup.dat', 'LogView.xaml', 'CustomTools.bat', 'PCLHomeLaunch.vbs', 'RefreshLog.ps1', 'BgRefresh.ps1', 'Egg.ps1', 'VideoWall.ps1', 'CommandManager.ps1', 'Online.ps1', 'CommandManager.lang', 'CustomCommandTarget.json', 'CustomTools.log', 'CustomTools.log.1', 'VideoWall.ready', 'Pictures\CustomHomeBG.jpg', 'Pictures\videoframe_2546.png', 'Pictures\CustomHomeLock.png')) {
         try { Remove-Item -LiteralPath ($dir + '\' + $f) -Force -ErrorAction SilentlyContinue } catch { }
     }
     try { Remove-Item -LiteralPath ($dir + '\WebView2') -Recurse -Force -ErrorAction SilentlyContinue } catch { }

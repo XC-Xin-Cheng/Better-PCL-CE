@@ -1,6 +1,7 @@
 # 构建产物
 build/
 dist/
+redist/
 
 # 旧版 DLL 注入脚本（不参与构建）
 src/tools/InjectDll.ps1
