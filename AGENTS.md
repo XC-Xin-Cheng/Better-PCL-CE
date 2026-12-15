@@ -1,15 +1,13 @@
 # 项目维护说明
 
-- 本项目包含 PCL2 / PCL CE 自定义主页安装器与基于 PCL CE 2.15.1 修改版的二次分发包；安装器保持 15 种语言、图形界面 EXE，并让安装器语言决定主页语言。
-- 修改源码或文档后，先构建并运行必要测试，再执行发布脚本：
+- 本项目是 PCL CE 2.15.1 修改版的纯二次分发项目，不再包含 PCL 自定义主页安装器。
+- 分发资产为 `redist/PCL2_CE_2.15.1_Modified_x64.zip`，包内包含修改版主程序、使用说明、原始许可文件和修改后的完整源码。
+- 本地维护用源码归档位于 `source/PCL-CE-2.15.1-modified-src.zip`，不进入 GitHub 源码快照。
+- 修改文档或发布脚本后，执行发布脚本更新 GitHub `main` 分支：
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File .\publish.ps1 -Message "本次改动摘要"
   ```
-- `publish.ps1` 使用已登录的 GitHub CLI（XC-Xin-Cheng），通过 GitHub Git Data API 更新 `main` 分支；不需要本地安装 Git。
-- 发布内容不包含 `build/`、`dist/`、`redist/` 和 `src/tools/InjectDll.ps1`。
-- 每次完成源码提交后，同步更新 GitHub Releases：版本号递增（如 v1.9 → v1.10），在最新 `main` 提交上创建 Release 并设为 Latest，至少上传当前 EXE、使用说明和一键安装 ZIP；若已生成 PCL CE 修改版二次分发包，同时上传 `redist/` 下的 ZIP。
-- Release 资产名使用 ASCII，例如 `PCL.Homepage.Installer.CE.Supported.exe`、`PCL.Homepage.Installer.CE.Supported.UserGuide.txt`、`PCL.Homepage.Installer.CE.Supported.zip`、`PCL2_CE_2.15.1_Modified_x64.zip`，避免 `gh` 把方括号当作通配符。不要覆盖旧版本资产。
-- 不要修改 `D:\PCL` 或 `D:\PCL-CE`；测试请使用沙箱目录。
-- 保持开机自启、主页按钮、日志刷新和彩蛋全部无控制台窗口：统一通过 `wscript.exe` 启动 `PCLHomeLaunch.vbs`，不要直接注册 `powershell.exe` 或 `cmd.exe` 的开机启动项。
-- PCL2 和 PCL CE 安装同一套主页；安装器只修改所选启动器的配置。
-- 保持卸载后恢复启动器自带主页，并保留其他界面设置。
+- `publish.ps1` 使用已登录的 GitHub CLI（XC-Xin-Cheng），通过 GitHub Git Data API 将仓库同步为当前纯分发文件快照（README、AGENTS、.gitignore、使用说明、许可和发布脚本）。
+- 每次完成提交后，创建或更新 GitHub Release 并设为 Latest；Release 只上传纯分发资产（如 `PCL2_CE_2.15.1_Modified_x64.zip`），不要上传安装器资产。资产名使用 ASCII，不要覆盖旧版本标签。
+- 不要修改 `D:\PCL` 或 `D:\PCL-CE`；测试请使用沙箱目录（如 `C:\Users\qhad\AppData\Local\PCLTestSandbox`）。
+- 修改版基于 PCL CE 2.15.1，保留 Microsoft 登录支持（构建时设置 `PCL_WRITE_SECRET=1` 和 `PCL_MS_CLIENT_ID`）；更新说明需注意官方内更新会覆盖修改版。

@@ -1,12 +1,13 @@
-﻿# 将当前源码快照发布到 GitHub。
-# 使用已登录的 GitHub CLI，通过 Git Data API 创建一次提交，不需要本地安装 Git。
+﻿# 将当前纯分发项目快照同步到 GitHub。
+# 使用已登录的 GitHub CLI，通过 Git Data API 创建一次提交并删除不再使用的旧文件，
+# 不需要本地安装 Git。
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\publish.ps1
-#   powershell -NoProfile -ExecutionPolicy Bypass -File .\publish.ps1 -Message "Fix ..."
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\publish.ps1 -Message "Update distribution docs"
 [CmdletBinding()]
 param(
-    [string]$Message = 'Update PCL homepage installer source'
+    [string]$Message = 'Update PCL CE modified distribution'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,9 @@ $branch = 'main'
 $apiBase = "repos/$owner/$repo"
 $env:GH_NO_UPDATE_NOTIFIER = '1'
 $env:GH_PAGER = ''
+# gh prints UTF-8; make Windows PowerShell decode it correctly for non-ASCII paths.
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+$OutputEncoding = New-Object Text.UTF8Encoding($false)
 
 function Resolve-Gh {
     $cmd = Get-Command gh -ErrorAction SilentlyContinue
@@ -48,15 +52,6 @@ function Invoke-GhApi([string[]]$Arguments) {
     return (($out | Out-String).Trim())
 }
 
-function Get-RelativePath([string]$FullName) {
-    $base = [IO.Path]::GetFullPath($script:root).TrimEnd('\') + '\'
-    $full = [IO.Path]::GetFullPath($FullName)
-    if (-not $full.StartsWith($base, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "文件不在项目目录内：$FullName"
-    }
-    return $full.Substring($base.Length).Replace('\', '/')
-}
-
 $script:root = $root
 $script:gh = Resolve-Gh
 $script:temp = Join-Path ([IO.Path]::GetTempPath()) ('pclhome-publish-' + [Guid]::NewGuid().ToString('N'))
@@ -68,22 +63,24 @@ try {
         throw 'GitHub CLI 尚未登录。请先运行：gh auth login'
     }
 
+    $fileNames = @(
+        'README.md',
+        'AGENTS.md',
+        '.gitignore',
+        'publish.ps1',
+        'LICENCE.txt',
+        'LICENSE-Apache-2.0.txt',
+        '使用说明.txt'
+    )
+
     $files = New-Object System.Collections.ArrayList
-    foreach ($name in @('build.ps1', 'README.md', '源码说明.txt', '.gitignore', 'publish.ps1', 'AGENTS.md', 'LICENSE')) {
+    foreach ($name in $fileNames) {
         $p = Join-Path $root $name
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
             throw "缺少文件：$name"
         }
         [void]$files.Add((Get-Item -LiteralPath $p))
     }
-
-    $srcDir = Join-Path $root 'src'
-    if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) {
-        throw '缺少 src 目录'
-    }
-    Get-ChildItem -LiteralPath $srcDir -Recurse -File | Where-Object {
-        $_.FullName -notmatch '[\\/]InjectDll\.ps1$'
-    } | ForEach-Object { [void]$files.Add($_) }
 
     $files = @($files | Sort-Object FullName -Unique)
     Write-Host ("准备发布 {0} 个文件..." -f $files.Count)
@@ -108,7 +105,7 @@ try {
     $i = 0
     foreach ($file in $files) {
         $i++
-        $relative = Get-RelativePath $file.FullName
+        $relative = $file.FullName.Substring($root.TrimEnd('\').Length + 1).Replace('\', '/')
         $newPaths[$relative] = $true
         $payload = @{
             content  = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file.FullName))
@@ -127,42 +124,14 @@ try {
         Write-Host ("  + {0}" -f $relative)
     }
 
-    $deletePaths = @(
-        'BgRefresh.ps1',
-        'CustomHomeBG.jpg',
-        'CustomTools.bat',
-        'Egg.ps1',
-        'RefreshLog.ps1',
-        'VideoWall.ps1',
-        'header.bat',
-        'img3.png',
-        'installer.ps1',
-        'page.xaml',
-        'readme.txt',
-        'src/tools/InjectDll.ps1'
-    )
-    $deleted = @{}
-    foreach ($path in $deletePaths) {
-        if ($existing.ContainsKey($path) -and -not $deleted.ContainsKey($path)) {
+    foreach ($path in @($existing.Keys | Sort-Object)) {
+        if (-not $newPaths.ContainsKey($path)) {
             [void]$entries.Add(@{
                 path = $path
                 mode = '100644'
                 type = 'blob'
                 sha  = $null
             })
-            $deleted[$path] = $true
-            Write-Host ("  - {0}" -f $path)
-        }
-    }
-    foreach ($path in @($existing.Keys)) {
-        if ($path -like 'src/*' -and -not $newPaths.ContainsKey($path) -and -not $deleted.ContainsKey($path)) {
-            [void]$entries.Add(@{
-                path = $path
-                mode = '100644'
-                type = 'blob'
-                sha  = $null
-            })
-            $deleted[$path] = $true
             Write-Host ("  - {0}" -f $path)
         }
     }

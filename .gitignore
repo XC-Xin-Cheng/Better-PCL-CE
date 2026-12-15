@@ -1,10 +1,8 @@
-# 构建产物
+# 分发与构建产物
 build/
 dist/
 redist/
-
-# 旧版 DLL 注入脚本（不参与构建）
-src/tools/InjectDll.ps1
+source/
 
 # 系统/编辑器文件
 Thumbs.db
